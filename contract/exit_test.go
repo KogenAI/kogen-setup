@@ -2,10 +2,12 @@ package contract
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
@@ -107,8 +109,8 @@ func TestInitRefusalsAreSysErrorsWithTheirExit(t *testing.T) {
 }
 
 // exit-interrupt: an interrupt of the session is a *sys.Interrupted whose exit is the signal's
-// code (SIGINT 130, SIGTERM 143, SIGHUP 129), also while the model request is in flight. Nothing
-// is written.
+// code (SIGINT 130, SIGTERM 143, SIGHUP 129), also while the model request or a verification
+// command is in flight. Nothing is written.
 func TestInitInterruptsExitWithTheSignalsCode(t *testing.T) {
 	for signal, code := range map[string]int{"SIGINT": 130, "SIGTERM": 143, "SIGHUP": 129} {
 		t.Run(signal, func(t *testing.T) {
@@ -142,6 +144,49 @@ func TestInitInterruptsExitWithTheSignalsCode(t *testing.T) {
 		wantInterrupted(t, exit, err, 143)
 		equal(t, ".kogen written", f.exists(".kogen"), false)
 		equal(t, "HEAD", f.head(), head)
+		equal(t, "status", f.status(), "")
+	})
+	t.Run("during a verification command", func(t *testing.T) {
+		f := newInitFx(t, true, nothing())
+		// The detected check's fake npm announces its start through the pipe and then stays
+		// running until the interrupt kills it; the pipe makes the wait for the start exact.
+		fifo := filepath.Join(f.base, "started")
+		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.program("npm", `case "$*" in
+  "ci --no-audit --no-fund") exit 0;;
+  "run test") printf s > '`+fifo+`'; exec sleep 600;;
+esac
+exit 3`)
+		f.write("package.json", `{"scripts":{"test":"node --test"}}`)
+		f.write("package-lock.json", "{}\n")
+		f.commitAll("first")
+		head, staged := f.head(), f.git("diff", "--cached")
+		s, _, _ := f.session("")
+		started := make(chan struct{})
+		go func() {
+			p, err := os.Open(fifo)
+			if err != nil {
+				return
+			}
+			defer p.Close()
+			if _, err := io.ReadFull(p, make([]byte, 1)); err != nil {
+				return
+			}
+			close(started)
+			s.Interrupt("SIGTERM")
+		}()
+		exit, err := runSession(f, s)
+		select {
+		case <-started:
+		default:
+			t.Fatalf("the verification command never started (exit %d, err %v)", exit, err)
+		}
+		wantInterrupted(t, exit, err, 143)
+		equal(t, "HEAD", f.head(), head)
+		equal(t, "staged", f.git("diff", "--cached"), staged)
+		equal(t, ".kogen written", f.exists(".kogen"), false)
 		equal(t, "status", f.status(), "")
 	})
 }
