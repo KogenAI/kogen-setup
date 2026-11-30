@@ -145,7 +145,7 @@ func initRun(ctx context.Context, s *sys.Session, in InitInput) error {
 				return err
 			}
 			s.Puts("Kogen is already initialized in " + root)
-			if err := initAcceptedNotes(s, repo, cfg); err != nil {
+			if err := initAcceptedNotes(s, repo, cfg, in.Tools); err != nil {
 				return err
 			}
 			initNextLines(s, cfg)
@@ -178,7 +178,7 @@ func initRun(ctx context.Context, s *sys.Session, in InitInput) error {
 	configDirty := slices.Contains(dirty, project.ConfigPath)
 	if configDirty {
 		if st, err := os.Stat(filepath.Join(root, project.ConfigPath)); err == nil && st.Mode().IsRegular() {
-			return initCommitLeftover(s, repo, root, head, dirty)
+			return initCommitLeftover(s, repo, root, head, dirty, in.Tools)
 		}
 	}
 	if head != "" {
@@ -219,7 +219,7 @@ func initRun(ctx context.Context, s *sys.Session, in InitInput) error {
 
 // initCommitLeftover is SET-3: a configuration a failed init commit left behind is committed
 // as it is.
-func initCommitLeftover(s *sys.Session, repo *git.Repo, root, head string, dirty []string) error {
+func initCommitLeftover(s *sys.Session, repo *git.Repo, root, head string, dirty []string, tools verify.Tools) error {
 	if _, err := project.LoadConfig(root); err != nil {
 		return err
 	}
@@ -249,7 +249,7 @@ func initCommitLeftover(s *sys.Session, repo *git.Repo, root, head string, dirty
 	if err != nil {
 		return err
 	}
-	if err := initAcceptedNotes(s, repo, cfg); err != nil {
+	if err := initAcceptedNotes(s, repo, cfg, tools); err != nil {
 		return err
 	}
 	initNextLines(s, cfg)
@@ -259,7 +259,7 @@ func initCommitLeftover(s *sys.Session, repo *git.Repo, root, head string, dirty
 // initAcceptedNotes prints what an accepted configuration gets wrong or leaves out: bootstrap
 // setup commands, checks that cannot fail, then detected checks no configured check runs.
 // Detection reads the committed tree, so the leftover path calls it after its commit.
-func initAcceptedNotes(s *sys.Session, repo *git.Repo, cfg *project.Config) error {
+func initAcceptedNotes(s *sys.Session, repo *git.Repo, cfg *project.Config, tools verify.Tools) error {
 	for _, command := range cfg.Setup {
 		if initMachinePrerequisite(command) || initPublishesOrDeploys(command) {
 			s.Puts("Note: setup command (" + command + ") looks like a one-time machine bootstrap")
@@ -284,7 +284,16 @@ func initAcceptedNotes(s *sys.Session, repo *git.Repo, cfg *project.Config) erro
 	for _, c := range cfg.Checks {
 		configured[initCommandKey(c.Run)] = true
 	}
-	for _, d := range project.Detect(manifests, tracked).Checks {
+	detected := project.Detect(manifests, tracked)
+	spec := initDiscoverSpec(repo, repo.Head(), tracked, manifests)
+	if paths := spec.paths(); len(paths) > 0 {
+		s.Puts("Spec: " + strings.Join(paths, ", "))
+	}
+	if len(spec.replay) > 0 {
+		s.Puts("Spec replay: " + strings.Join(spec.replay, "; "))
+	}
+	spec.notes(s, initQuintAvailable(tools))
+	for _, d := range append(detected.Checks, spec.checks(true, detected.Checks)...) {
 		if !configured[initCommandKey(d.Run)] {
 			s.Puts("Note: detected check " + d.Name + " (" + d.Run + ") is not in the configured checks")
 		}
@@ -339,6 +348,9 @@ func initConfigure(ctx context.Context, s *sys.Session, in InitInput, repo *git.
 		}
 	}
 	detected := project.Detect(manifests, tracked)
+	spec := initDiscoverSpec(repo, head, tracked, manifests)
+	quintAvailable := initQuintAvailable(in.Tools)
+	detected.Checks = append(detected.Checks, spec.checks(quintAvailable, detected.Checks)...)
 	proposed, err := initAsk(ctx, s, in, route, home, root, detected, tracked, sources, manifests)
 	if err != nil {
 		return err
@@ -349,7 +361,7 @@ func initConfigure(ctx context.Context, s *sys.Session, in InitInput, repo *git.
 		return err
 	}
 	candidates := initMerge(detected, proposed)
-	res, err := initVerify(ctx, s, in, repo, clone, tracked, candidates, detected.Runner)
+	res, err := initVerify(ctx, s, in, repo, clone, tracked, candidates, detected.Runner, spec.bindings)
 	if err != nil {
 		return err
 	}
@@ -428,6 +440,13 @@ func initConfigure(ctx context.Context, s *sys.Session, in InitInput, repo *git.
 	if len(res.leftOut) > 0 {
 		s.Puts("Left out: " + strings.Join(res.leftOut, "; "))
 	}
+	if paths := spec.paths(); len(paths) > 0 {
+		s.Puts("Spec: " + strings.Join(paths, ", "))
+	}
+	if len(spec.replay) > 0 {
+		s.Puts("Spec replay: " + strings.Join(spec.replay, "; "))
+	}
+	spec.notes(s, quintAvailable)
 	s.Puts("Acceptance: " + res.how)
 	var found []string
 	for _, f := range initInstructionFiles {
@@ -2141,7 +2160,7 @@ func initRerunCheck(s *sys.Session, in InitInput, repo *git.Repo, gitDir, clone 
 	return r, err
 }
 
-func initVerify(ctx context.Context, s *sys.Session, in InitInput, repo *git.Repo, clone string, tracked []string, candidates InitProposal, runner string) (initResult, error) {
+func initVerify(ctx context.Context, s *sys.Session, in InitInput, repo *git.Repo, clone string, tracked []string, candidates InitProposal, runner, bindings string) (initResult, error) {
 	gitDir, err := repo.GitDir()
 	if err != nil {
 		return initResult{}, err
@@ -2241,9 +2260,12 @@ func initVerify(ctx context.Context, s *sys.Session, in InitInput, repo *git.Rep
 		}
 	}
 
-	if runner != "" {
+	switch {
+	case runner != "":
 		err = initExistingRunner(ctx, s, in, clone, runner, &res)
-	} else {
+	case bindings != "":
+		err = initSpecBindings(ctx, s, in, clone, bindings, &res)
+	default:
 		err = initAddBridge(ctx, s, in, repo.Dir, clone, &res)
 	}
 	if err != nil {
@@ -2664,6 +2686,23 @@ func initExistingRunner(ctx context.Context, s *sys.Session, in InitInput, clone
 	}
 	res.acceptance = &project.Acceptance{Run: run, StepsDir: stepsDir}
 	res.how = "existing Cucumber runner, steps in " + stepsDir
+	return nil
+}
+
+// initSpecBindings keeps an established bindings directory as the acceptance steps directory:
+// the bridge runs Kogen's own Cucumber on it and nothing is written beside it.
+func initSpecBindings(ctx context.Context, s *sys.Session, in InitInput, clone, stepsDir string, res *initResult) error {
+	run := project.AcceptanceCommand(stepsDir, project.KogenRunner)
+	reason, _, err := verify.RunnerCheck(ctx, s, in.Tools, clone, run)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		res.how = "not configured: " + reason
+		return nil
+	}
+	res.acceptance = &project.Acceptance{Run: run, StepsDir: stepsDir}
+	res.how = "existing bindings, steps in " + stepsDir
 	return nil
 }
 
