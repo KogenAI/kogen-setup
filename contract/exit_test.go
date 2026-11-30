@@ -108,6 +108,42 @@ func TestInitRefusalsAreSysErrorsWithTheirExit(t *testing.T) {
 	}
 }
 
+// exit-sys-error: with several routes available, no KOGEN_INIT_ROUTE and standard input that is
+// not a terminal, Init refuses route selection naming the available routes. The refusal sends
+// no model request and writes nothing: no configuration, no commit, no stray file.
+func TestInitRefusesRouteSelectionWithoutWrites(t *testing.T) {
+	f := newInitFx(t, true)
+	// A pipe stands in for nonterminal standard input, as setup's selector fixture does; a
+	// character device such as /dev/null would enter the interactive branch instead.
+	oldStdin := os.Stdin
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = reader
+	t.Cleanup(func() { os.Stdin = oldStdin; reader.Close(); writer.Close() })
+	for _, name := range []string{"anthropic", "claude-code"} {
+		if err := os.WriteFile(filepath.Join(f.home, ".kogen", "credentials", name+".json"), []byte(`{"provider":"`+name+`","api_key":"fixture"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.env = envWith(f.env, "KOGEN_INIT_ROUTE=")
+	f.write("README.md", "x\n")
+	f.commitAll("first")
+	head, status := f.head(), f.status()
+	exit, _, _, err := f.run("")
+	wantSysError(t, exit, err, "provider", "selection_required", 4)
+	for _, route := range []string{"chatgpt", "anthropic", "claude-code"} {
+		if !strings.Contains(err.Error(), route) {
+			t.Errorf("error %q does not name route %q", err, route)
+		}
+	}
+	equal(t, "requests", len(f.requests()), 0)
+	equal(t, "HEAD", f.head(), head)
+	equal(t, "status", f.status(), status)
+	equal(t, ".kogen written", f.exists(".kogen"), false)
+}
+
 // exit-interrupt: an interrupt of the session is a *sys.Interrupted whose exit is the signal's
 // code (SIGINT 130, SIGTERM 143, SIGHUP 129), also while the model request or a verification
 // command is in flight. Nothing is written.
