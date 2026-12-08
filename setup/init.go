@@ -1145,7 +1145,7 @@ func initLongRunning(command string) bool {
 			if len(words) >= 2 && words[0] == "npx" && words[1] == "vitest" {
 				words = words[1:]
 			}
-			for _, prefix := range [][]string{{"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}} {
+			for _, prefix := range [][]string{{"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}, {"python3", "-m", "http.server"}, {"python", "manage.py", "runserver"}, {"python3", "manage.py", "runserver"}, {"php", "artisan", "serve"}, {"php", "-S"}} {
 				if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) {
 					return true
 				}
