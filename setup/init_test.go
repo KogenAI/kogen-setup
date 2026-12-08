@@ -983,6 +983,54 @@ func TestInitSetupThatFailsIsLeftOut(t *testing.T) {
 	}
 }
 
+func TestInitCommandFailureNamesMissingProgram(t *testing.T) {
+	parallel(t)
+	const command = "definitely-missing-tool --version"
+	for _, tc := range []struct {
+		name string
+		r    sys.Result
+		want string
+	}{
+		{"dash not found", sys.Result{Status: 127, Output: "/bin/sh: 1: definitely-missing-tool: not found\n"},
+			"check (definitely-missing-tool --version) failed with status 127: definitely-missing-tool was not found on this machine"},
+		{"bash command not found", sys.Result{Status: 127, Output: "bash: line 1: definitely-missing-tool: command not found\n"},
+			"check (definitely-missing-tool --version) failed with status 127: definitely-missing-tool was not found on this machine"},
+		{"last not-found line wins", sys.Result{Status: 127, Output: "sh: 1: first-tool: not found\nsh: 1: second-tool: command not found\n"},
+			"check (definitely-missing-tool --version) failed with status 127: second-tool was not found on this machine"},
+		{"127 without a message", sys.Result{Status: 127},
+			"check (definitely-missing-tool --version) failed with status 127"},
+		{"status 1 keeps wording", sys.Result{Status: 1, Output: "sh: 1: definitely-missing-tool: not found\n"},
+			"check (definitely-missing-tool --version) failed with status 1"},
+		{"timed out keeps wording", sys.Result{TimedOut: true, Status: 127, Output: "sh: 1: definitely-missing-tool: not found\n"},
+			"check (definitely-missing-tool --version) timed out after 10m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := initCommandFailure("check", command, tc.r); got != tc.want {
+				t.Fatalf("failure %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitNamesMissingProgramOnTheLeftOutLine(t *testing.T) {
+	parallel(t)
+	f := initNewFx(t, true, initSubmit(map[string]any{
+		"setup": []any{"definitely-missing-tool"}, "fix": []any{}, "checks": []any{map[string]any{"name": "missing", "run": "definitely-missing-tool --version"}}, "protect": []any{}}))
+	f.write("README.md", "x\n")
+	f.commitAll("notes")
+	out, _ := f.mustRun()
+	initWantLines(t, out,
+		"Initialized Kogen in "+f.repo,
+		"Setup: none",
+		"Fix: none",
+		"Checks: none passed",
+		"Protect: none",
+		"Left out: setup-1 (definitely-missing-tool) failed with status 127: definitely-missing-tool was not found on this machine; missing (definitely-missing-tool --version) failed with status 127: definitely-missing-tool was not found on this machine",
+		"Acceptance: Cucumber bridge added in features/steps",
+		"Commit: {sha8} Add Kogen configuration",
+		initNextChecks)
+}
+
 func TestInitLeavesOutAFailingFixerAndKeepsAPassingOne(t *testing.T) {
 	parallel(t)
 	f := initNewFx(t, true, initSubmit(map[string]any{

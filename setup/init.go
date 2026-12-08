@@ -72,6 +72,7 @@ var (
 	initCommandPartsRE   = regexp.MustCompile(`;|&&|\|\||\||\n`)
 	initNpmScriptRE      = regexp.MustCompile(`\bnpm\s+(?:run\s+)?([a-zA-Z0-9:_-]+)\b`)
 	initTerminatedRE     = regexp.MustCompile(`Terminated(?:: 15)?$`)
+	initNotFoundRE       = regexp.MustCompile(`(\S+): (?:command )?not found\s*$`)
 	initNoTestsRE        = regexp.MustCompile(`(?m)(?:^\?[\t ]+\S+[\t ]+\[no test files\][\t ]*$|\b0 tests, 0 failures\b|\bRan 0 tests\b|\bNo tests found\b|\b0 passing\b|\b0 runs, 0 assertions\b|\b0 examples, 0 failures\b|\brunning 0 tests\b|^ok[\t ]+\S.*\[no tests to run\][\t ]*$)`)
 	initPositiveTestsRE  = regexp.MustCompile(`(?m)(?:\b0*[1-9][0-9]* (?:tests?|examples?|runs?)\b|\b0*[1-9][0-9]* passing\b|^PASS(?:[\t ]|$))`)
 	initGoOkLineRE       = regexp.MustCompile(`^ok[\t ]+\S`)
@@ -1892,7 +1893,25 @@ func initCommandFailure(name, command string, r sys.Result) string {
 		return fmt.Sprintf("%s (%s) timed out after %s", name, command, initDurationText(initCommandTimeout))
 	}
 	if r.Status != 0 {
-		return fmt.Sprintf("%s (%s) failed with status %d", name, command, r.Status)
+		text := fmt.Sprintf("%s (%s) failed with status %d", name, command, r.Status)
+		if r.Status == 127 {
+			if program := initMissingProgram(r.Output); program != "" {
+				text += ": " + program + " was not found on this machine"
+			}
+		}
+		return text
+	}
+	return ""
+}
+
+// initMissingProgram returns the program named by the last "<name>: not found" or
+// "<name>: command not found" line of the output, or "" when there is no such line.
+func initMissingProgram(output string) string {
+	lines := strings.Split(output, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if m := initNotFoundRE.FindStringSubmatch(lines[i]); m != nil {
+			return m[1]
+		}
 	}
 	return ""
 }
