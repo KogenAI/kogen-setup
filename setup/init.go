@@ -1140,6 +1140,19 @@ func initMachinePrerequisite(command string) bool {
 // initLongRunning matches literal command words without executing the proposal.
 func initLongRunning(command string) bool {
 	for _, part := range initSetupPartsRE.Split(command, -1) {
+		for _, segment := range strings.Split(part, "|") {
+			words := strings.Fields(segment)
+			if len(words) >= 2 && words[0] == "npx" && words[1] == "vitest" {
+				words = words[1:]
+			}
+			for _, prefix := range [][]string{{"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}} {
+				if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) {
+					return true
+				}
+			}
+		}
+	}
+	for _, part := range initSetupPartsRE.Split(command, -1) {
 		words := strings.Fields(part)
 		if len(words) == 0 {
 			continue
