@@ -2570,3 +2570,38 @@ func TestInitValidateWrappedRemoteHost(t *testing.T) {
 		})
 	}
 }
+
+func TestInitValidatePackageRunnerServers(t *testing.T) {
+	parallel(t)
+	const tail = " does not exit on its own (watch or server mode); use a command that runs once"
+	for _, command := range []string{
+		"npm run start", "pnpm start", "pnpm run dev", "pnpm run serve", "pnpm run start",
+		"yarn run dev", "yarn run start", "yarn serve", "pnpm serve",
+		"echo ok && pnpm run dev",
+	} {
+		t.Run(command, func(t *testing.T) {
+			_, problems := Validate(map[string]any{"checks": initCheckList("web", command)}, InitContext{})
+			if want := []string{"check web (" + command + ")" + tail}; !slices.Equal(problems, want) {
+				t.Fatalf("check problems = %q, want %q", problems, want)
+			}
+			_, problems = Validate(map[string]any{"fix": []any{command}}, InitContext{})
+			if want := []string{"fix command " + command + tail}; !slices.Equal(problems, want) {
+				t.Fatalf("fix problems = %q, want %q", problems, want)
+			}
+			_, problems = Validate(map[string]any{"setup": []any{command}}, InitContext{})
+			if want := []string{"setup command " + command + tail}; !slices.Equal(problems, want) {
+				t.Fatalf("setup problems = %q, want %q", problems, want)
+			}
+		})
+	}
+	for _, command := range []string{"pnpm run build", "yarn run test", "npm run lint", "echo pnpm run dev", "cat | yarn serve"} {
+		t.Run("accepts "+command, func(t *testing.T) {
+			_, problems := Validate(map[string]any{"checks": initCheckList("a", command)}, InitContext{})
+			for _, p := range problems {
+				if strings.Contains(p, "does not exit on its own") {
+					t.Fatalf("problems: %q", problems)
+				}
+			}
+		})
+	}
+}

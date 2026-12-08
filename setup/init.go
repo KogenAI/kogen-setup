@@ -1154,7 +1154,7 @@ func initLongRunning(command string) bool {
 		if watch && (slices.Contains(words[1:], "--watch") || slices.Contains(words[1:], "--watchAll") || slices.Contains(words[1:], "-w")) {
 			return true
 		}
-		for _, prefix := range [][]string{{"mix", "test.watch"}, {"mix", "phx.server"}, {"npm", "start"}, {"npm", "run", "dev"}, {"npm", "run", "serve"}, {"yarn", "start"}, {"yarn", "dev"}, {"pnpm", "dev"}, {"rails", "server"}, {"rails", "s"}, {"flask", "run"}, {"python", "-m", "http.server"}, {"tail", "-f"}} {
+		for _, prefix := range [][]string{{"mix", "test.watch"}, {"mix", "phx.server"}, {"npm", "start"}, {"npm", "run", "dev"}, {"npm", "run", "serve"}, {"npm", "run", "start"}, {"yarn", "start"}, {"yarn", "dev"}, {"yarn", "run", "dev"}, {"yarn", "run", "start"}, {"yarn", "serve"}, {"pnpm", "dev"}, {"pnpm", "start"}, {"pnpm", "serve"}, {"pnpm", "run", "dev"}, {"pnpm", "run", "serve"}, {"pnpm", "run", "start"}, {"rails", "server"}, {"rails", "s"}, {"flask", "run"}, {"python", "-m", "http.server"}, {"tail", "-f"}} {
 			if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) {
 				return true
 			}
