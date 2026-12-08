@@ -1012,6 +1012,61 @@ func TestInitCommandFailureNamesMissingProgram(t *testing.T) {
 	}
 }
 
+func TestInitCommandFailureNamesUnexecutableProgram(t *testing.T) {
+	parallel(t)
+	for _, tc := range []struct {
+		name string
+		r    sys.Result
+		want string
+	}{
+		{"dash permission denied", sys.Result{Status: 126, Output: "sh: 1: ./check.sh: Permission denied\n"},
+			"check (./check.sh) failed with status 126: ./check.sh could not be run (permission denied)"},
+		{"bash permission denied", sys.Result{Status: 126, Output: "bash: ./check.sh: Permission denied\n"},
+			"check (./check.sh) failed with status 126: ./check.sh could not be run (permission denied)"},
+		{"last permission line wins", sys.Result{Status: 126, Output: "sh: 1: ./first.sh: Permission denied\nbash: ./last.sh: Permission denied\nother output\n"},
+			"check (./check.sh) failed with status 126: ./last.sh could not be run (permission denied)"},
+		{"126 without message", sys.Result{Status: 126},
+			"check (./check.sh) failed with status 126"},
+		{"other status", sys.Result{Status: 1, Output: "./data.txt: Permission denied\n"},
+			"check (./check.sh) failed with status 1"},
+		{"127 keeps wording", sys.Result{Status: 127, Output: "./check.sh: Permission denied\n"},
+			"check (./check.sh) failed with status 127"},
+		{"timeout keeps wording", sys.Result{TimedOut: true, Status: 126, Output: "./check.sh: Permission denied\n"},
+			"check (./check.sh) timed out after 10m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := initCommandFailure("check", "./check.sh", tc.r); got != tc.want {
+				t.Fatalf("failure %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitNamesUnexecutableProgramOnTheLeftOutLine(t *testing.T) {
+	parallel(t)
+	f := initNewFx(t, true, initSubmit(map[string]any{
+		"setup": []any{"./prepare.sh"}, "fix": []any{}, "checks": []any{map[string]any{"name": "script", "run": "./check.sh"}}, "protect": []any{}}))
+	f.write("README.md", "x\n")
+	for _, name := range []string{"check.sh", "prepare.sh"} {
+		f.write(name, "#!/bin/sh\nexit 0\n")
+		if err := os.Chmod(filepath.Join(f.repo, name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.commitAll("scripts without executable bits")
+	out, _ := f.mustRun()
+	initWantLines(t, out,
+		"Initialized Kogen in "+f.repo,
+		"Setup: none",
+		"Fix: none",
+		"Checks: none passed",
+		"Protect: none",
+		"Left out: setup-1 (./prepare.sh) failed with status 126: ./prepare.sh could not be run (permission denied); script (./check.sh) failed with status 126: ./check.sh could not be run (permission denied)",
+		"Acceptance: Cucumber bridge added in features/steps",
+		"Commit: {sha8} Add Kogen configuration",
+		initNextChecks)
+}
+
 func TestInitNamesMissingProgramOnTheLeftOutLine(t *testing.T) {
 	parallel(t)
 	f := initNewFx(t, true, initSubmit(map[string]any{

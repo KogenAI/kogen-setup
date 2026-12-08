@@ -61,23 +61,24 @@ const (
 const initCommandShown = 40
 
 var (
-	initExecTimeout      = initCommandTimeout
-	initVerifyLimit      = initVerifyBudget
-	initInstructionFiles = []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".cursor/rules", ".github/copilot-instructions.md"}
-	initSources          = []string{"README.md", "mix.exs", "package.json", "Makefile", ".tool-versions", ".gitlab-ci.yml"}
-	initManifestNames    = []string{"mix.exs", "package.json", "mix.lock", "package-lock.json", "npm-shrinkwrap.json", "go.mod", "go.sum"}
-	initWorkflowRE       = regexp.MustCompile(`^\.github/workflows/[^/]+\.ya?ml$`)
-	initCheckNameRE      = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	initSetupPartsRE     = regexp.MustCompile(`;|&&|\|\||\n`)
-	initCommandPartsRE   = regexp.MustCompile(`;|&&|\|\||\||\n`)
-	initNpmScriptRE      = regexp.MustCompile(`\bnpm\s+(?:run\s+)?([a-zA-Z0-9:_-]+)\b`)
-	initTerminatedRE     = regexp.MustCompile(`Terminated(?:: 15)?$`)
-	initNotFoundRE       = regexp.MustCompile(`(\S+): (?:command )?not found\s*$`)
-	initNoTestsRE        = regexp.MustCompile(`(?m)(?:^\?[\t ]+\S+[\t ]+\[no test files\][\t ]*$|\b0 tests, 0 failures\b|\bRan 0 tests\b|\bNo tests found\b|\b0 passing\b|\b0 runs, 0 assertions\b|\b0 examples, 0 failures\b|\brunning 0 tests\b|^ok[\t ]+\S.*\[no tests to run\][\t ]*$)`)
-	initPositiveTestsRE  = regexp.MustCompile(`(?m)(?:\b0*[1-9][0-9]* (?:tests?|examples?|runs?)\b|\b0*[1-9][0-9]* passing\b|^PASS(?:[\t ]|$))`)
-	initGoOkLineRE       = regexp.MustCompile(`^ok[\t ]+\S`)
-	initGoNoTestsToRunRE = regexp.MustCompile(`\[no tests to run\][\t ]*$`)
-	initMixTaskRE        = regexp.MustCompile(`\bmix\s+([a-z][a-z0-9_.-]*)\b`)
+	initExecTimeout        = initCommandTimeout
+	initVerifyLimit        = initVerifyBudget
+	initInstructionFiles   = []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".cursor/rules", ".github/copilot-instructions.md"}
+	initSources            = []string{"README.md", "mix.exs", "package.json", "Makefile", ".tool-versions", ".gitlab-ci.yml"}
+	initManifestNames      = []string{"mix.exs", "package.json", "mix.lock", "package-lock.json", "npm-shrinkwrap.json", "go.mod", "go.sum"}
+	initWorkflowRE         = regexp.MustCompile(`^\.github/workflows/[^/]+\.ya?ml$`)
+	initCheckNameRE        = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	initSetupPartsRE       = regexp.MustCompile(`;|&&|\|\||\n`)
+	initCommandPartsRE     = regexp.MustCompile(`;|&&|\|\||\||\n`)
+	initNpmScriptRE        = regexp.MustCompile(`\bnpm\s+(?:run\s+)?([a-zA-Z0-9:_-]+)\b`)
+	initTerminatedRE       = regexp.MustCompile(`Terminated(?:: 15)?$`)
+	initPermissionDeniedRE = regexp.MustCompile(`(\S+): Permission denied\s*$`)
+	initNotFoundRE         = regexp.MustCompile(`(\S+): (?:command )?not found\s*$`)
+	initNoTestsRE          = regexp.MustCompile(`(?m)(?:^\?[\t ]+\S+[\t ]+\[no test files\][\t ]*$|\b0 tests, 0 failures\b|\bRan 0 tests\b|\bNo tests found\b|\b0 passing\b|\b0 runs, 0 assertions\b|\b0 examples, 0 failures\b|\brunning 0 tests\b|^ok[\t ]+\S.*\[no tests to run\][\t ]*$)`)
+	initPositiveTestsRE    = regexp.MustCompile(`(?m)(?:\b0*[1-9][0-9]* (?:tests?|examples?|runs?)\b|\b0*[1-9][0-9]* passing\b|^PASS(?:[\t ]|$))`)
+	initGoOkLineRE         = regexp.MustCompile(`^ok[\t ]+\S`)
+	initGoNoTestsToRunRE   = regexp.MustCompile(`\[no tests to run\][\t ]*$`)
+	initMixTaskRE          = regexp.MustCompile(`\bmix\s+([a-z][a-z0-9_.-]*)\b`)
 )
 
 // InitInput is what Init needs besides the session.
@@ -1897,6 +1898,15 @@ func initCommandFailure(name, command string, r sys.Result) string {
 		if r.Status == 127 {
 			if program := initMissingProgram(r.Output); program != "" {
 				text += ": " + program + " was not found on this machine"
+			}
+		}
+		if r.Status == 126 {
+			lines := strings.Split(r.Output, "\n")
+			for i := len(lines) - 1; i >= 0; i-- {
+				if m := initPermissionDeniedRE.FindStringSubmatch(lines[i]); m != nil {
+					text += ": " + m[1] + " could not be run (permission denied)"
+					break
+				}
 			}
 		}
 		return text
