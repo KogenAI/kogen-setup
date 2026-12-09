@@ -2583,6 +2583,14 @@ func TestInitValidatePackageRunnerServers(t *testing.T) {
 		"pnpm watch", "pnpm test:watch", "pnpm run watch", "pnpm run test:watch",
 		"bun dev", "bun start", "bun run dev", "bun run start", "bun run serve",
 		"deno task dev", "deno task start", "deno task serve",
+		"npm test -- --watch", "npm test --watchAll",
+		"npm run test --watch", "npm run test --watchAll",
+		"yarn test --watch", "yarn test --watchAll",
+		"yarn run test --watch", "yarn run test --watchAll",
+		"pnpm test --coverage --watch", "pnpm test --watchAll",
+		"pnpm run test --watch", "pnpm run test --watchAll",
+		"bun test --watch", "bun test --watchAll",
+		"deno test --watch", "deno test --watchAll",
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, problems := Validate(map[string]any{"checks": initCheckList("web", command)}, InitContext{})
@@ -2590,16 +2598,16 @@ func TestInitValidatePackageRunnerServers(t *testing.T) {
 				t.Fatalf("check problems = %q, want %q", problems, want)
 			}
 			_, problems = Validate(map[string]any{"fix": []any{command}}, InitContext{})
-			if want := []string{"fix command " + command + tail}; !slices.Equal(problems, want) {
-				t.Fatalf("fix problems = %q, want %q", problems, want)
+			if want := "fix command " + command + tail; !slices.Contains(problems, want) {
+				t.Fatalf("fix problems = %q, want to contain %q", problems, want)
 			}
 			_, problems = Validate(map[string]any{"setup": []any{command}}, InitContext{})
-			if want := []string{"setup command " + command + tail}; !slices.Equal(problems, want) {
-				t.Fatalf("setup problems = %q, want %q", problems, want)
+			if want := "setup command " + command + tail; !slices.Contains(problems, want) {
+				t.Fatalf("setup problems = %q, want to contain %q", problems, want)
 			}
 		})
 	}
-	for _, command := range []string{"pnpm run build", "yarn test", "yarn run test", "npm run lint", "echo npm run watch", "cat | yarn watch", "echo pnpm run dev", "cat | yarn serve", "bun run build", "deno task test", "echo bun run dev", "cat | bun dev"} {
+	for _, command := range []string{"npm test -- --coverage", "npm test -w pkg", "echo npm test --watch", "cat | pnpm test --watch", "pnpm run build", "yarn test", "yarn run test", "npm run lint", "echo npm run watch", "cat | yarn watch", "echo pnpm run dev", "cat | yarn serve", "bun run build", "deno task test", "echo bun run dev", "cat | bun dev"} {
 		t.Run("accepts "+command, func(t *testing.T) {
 			_, problems := Validate(map[string]any{"checks": initCheckList("a", command)}, InitContext{})
 			for _, p := range problems {

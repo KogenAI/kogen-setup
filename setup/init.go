@@ -1178,6 +1178,12 @@ func initLongRunning(command string) bool {
 				return true
 			}
 		}
+		for _, prefix := range [][]string{{"npm", "test"}, {"npm", "run", "test"}, {"yarn", "test"}, {"yarn", "run", "test"}, {"pnpm", "test"}, {"pnpm", "run", "test"}, {"bun", "test"}, {"deno", "test"}} {
+			if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) &&
+				(slices.Contains(words[len(prefix):], "--watch") || slices.Contains(words[len(prefix):], "--watchAll")) {
+				return true
+			}
+		}
 		compose := len(words) >= 3 && slices.Equal(words[:3], []string{"docker", "compose", "up"}) || len(words) >= 2 && slices.Equal(words[:2], []string{"docker-compose", "up"})
 		if compose && !slices.Contains(words, "-d") && !slices.Contains(words, "--detach") {
 			return true
