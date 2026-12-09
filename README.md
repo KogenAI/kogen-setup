@@ -1,6 +1,6 @@
 # kogen-setup
 
-Kogen's setup: `kogen init` configures an existing project for Kogen. It detects the project's commands and its maintained spec assets in the committed tree: prose, Gherkin features with their bindings, Quint models and the native replay command the project declares under any name it chose (a package.json script or a Makefile target running a replay driver beside the model). It asks the shaping model once, keeps the commands that pass on a copy of the committed tree — the Quint typecheck of each model and the replay command like every other check — keeps an established bindings directory as the acceptance steps directory, adds the Cucumber bridge when the project has no acceptance runner, and commits `.kogen/project.yaml` and the team lineup in `.kogen/models.yaml` together. It prints what it found and what it could not qualify: a missing replay command and an unavailable Quint tool are reported separately, and failed checks are left out. An already initialized repository is reported on without a model request or a write. It does not scaffold applications or a spec directory.
+Kogen's setup: `kogen init` configures an existing project for Kogen. It detects the project's commands and its maintained spec assets in the committed tree: prose, Gherkin features with their bindings, Quint models and the native replay command the project declares under any name it chose (a package.json script or a Makefile target running a replay driver beside the model). It asks the shaping model once, keeps the commands that pass on a copy of the committed tree — the Quint typecheck of each model and the replay command like every other check — keeps an established bindings directory as the acceptance steps directory, adds the Cucumber bridge when the project has no acceptance runner, and commits `.kogen/project.yaml` and the team lineup in `.kogen/models.yaml` together. It prints what it found and what it could not qualify: a missing replay command and an unavailable Quint tool are reported separately, and failed checks are left out. An already initialized repository is reported on without a model request or a write. Init does not scaffold applications or a spec directory. The standalone `generate` subcommand can scaffold a new Phoenix application before Init.
 
 It is a component of [Kogen](https://github.com/KogenAI/kogen), which pins an exact version of it and assembles the `kogen` program.
 
@@ -33,12 +33,47 @@ YAML read after Init); and `error` is null on success or the error string on
 failure. The process returns Init's exit code. Init's human-readable output and
 any error go to stderr, an error with its indented detail lines. Existing valid configuration is reported on repeat runs.
 
+### Generate a Phoenix application
+
+With Elixir/Mix, the Phoenix generator, PostgreSQL, make and Git available, and
+Git author identity configured, run:
+
+```sh
+./kogen-setup generate elixir-phoenix-liveview my_app /path/to/empty-target
+./kogen-setup /path/to/empty-target/my_app
+```
+
+The stack is currently only `elixir-phoenix-liveview`; the app name must match
+`^[a-z][a-z0-9_]*$`. The target is created if missing and refused if non-empty.
+Generation runs `mix phx.new my_app --database postgres --install` in the target,
+then answers the `mix phx.gen.auth Accounts User users` confirmation on stdin
+and runs `mix deps.get` in the generated app. No interactive prompt is needed.
+The embedded template adds a `Makefile` whose `check` target runs formatting,
+test-environment compilation with warnings as errors, Credo in strict mode only
+when `mix.exs` lists `:credo`, and tests, in that order. Development and test
+Repo configuration reads `PGHOST` and `PGPORT`, defaulting to `localhost` and
+`5432`; generation fails if either config lacks the expected localhost hostname
+line.
+
+Only after `make check` succeeds does generation initialize Git and make the
+first commit in `<target>/<app>`. Failures stop immediately and leave files in
+place. Stdout is exactly one JSON object with `exit`, `path` (the generated app
+path on success, otherwise null) and `error` (null on success). Progress and
+command output go to stderr. The process exit matches `exit`: 0 for success,
+2 for usage or refusal, 1 for execution failure, or the signal exit code for an
+interruption. A failed command is named in the error.
+
+Generation does not run Init or replace its individual checks: `make check` is
+an additional aggregate check Init may register. Other standalone invocations
+are unchanged; pass a checkout literally named `generate` as `./generate`.
+
 ## Adopting Kogen
 
 Sign in with a supported route using `kogen provider login`, then run `kogen init`. If multiple routes are available, choose one for discovery and the initial roles. Review the selected setup, fixers, checks, acceptance runner and anything left out in `.kogen/project.yaml`; review the team lineup in `.kogen/models.yaml`, correct project-specific omissions and commit the configuration changes.
 
 ## Packages
 
+- `generate`: Phoenix application generation, embedded templates and the initial check-gated Git commit.
 - `setup`: `Init`, the `kogen init` workflow, with the validation and merging of the model's proposal, and the setup conversation's model-facing policy: the init prompt (`setup/prompts/init.md`) and the `submit_configuration` tool definition.
 - `contract`: the contract suite: what kogen uses, pinned in tests that run in `go test ./...`: the `Init` signature and `InitInput`, the exit codes, the files written, the one commit and the one model request. An intended interface change edits it together with paired consumer items. See [contract/](contract/).
 

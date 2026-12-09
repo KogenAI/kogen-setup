@@ -13,6 +13,7 @@ import (
 	"github.com/KogenAI/kogen-executor/executor/claudecode"
 	"github.com/KogenAI/kogen-loop/provider"
 	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-setup/generate"
 	"github.com/KogenAI/kogen-setup/setup"
 	"github.com/KogenAI/kogen-verification/verify"
 )
@@ -29,6 +30,9 @@ type result struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "generate" {
+		os.Exit(runGenerate(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == claudecode.HookSubcommand {
 		os.Exit(claudecode.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -72,4 +76,45 @@ func main() {
 		os.Exit(1)
 	}
 	os.Exit(exit)
+}
+
+// runGenerate keeps scaffold output separate from Init's configuration report.
+func runGenerate(args []string) int {
+	r := struct {
+		Exit  int     `json:"exit"`
+		Path  *string `json:"path"`
+		Error *string `json:"error"`
+	}{}
+	var err error
+	if len(args) != 3 {
+		r.Exit = 2
+		err = fmt.Errorf("usage: kogen-setup generate <stack> <app> <dir>")
+	} else {
+		cwd, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			r.Exit, err = 1, cwdErr
+		} else {
+			s := sys.NewWith(os.Environ(), cwd)
+			s.Stdout, s.Stderr = os.Stderr, os.Stderr
+			stop := s.WatchSignals()
+			defer stop()
+			var path string
+			r.Exit, path, err = generate.Generate(s, args[0], args[1], args[2])
+			if path != "" {
+				r.Path = &path
+			}
+		}
+	}
+	if err != nil {
+		message := err.Error()
+		r.Error = &message
+		fmt.Fprintln(os.Stderr, message)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(r); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return r.Exit
 }

@@ -202,3 +202,13 @@ func TestNotAGitRepositoryFails(t *testing.T) {
 		t.Errorf("stderr lacks the diagnostic %q\nstderr: %q", *r.Error, got.stderr)
 	}
 }
+
+func TestGenerateUsage(t *testing.T) {
+	for _, args := range [][]string{{"generate"}, {"generate", "elixir-phoenix-liveview", "app"}, {"generate", "elixir-phoenix-liveview", "app", "target", "extra"}} {
+		got := runCommand(t, t.TempDir(), args...)
+		want := `{"exit":2,"path":null,"error":"usage: kogen-setup generate <stack> <app> <dir>"}` + "\n"
+		if got.exit != 2 || got.stdout != want {
+			t.Errorf("args %q: exit %d stdout %q stderr %q", args, got.exit, got.stdout, got.stderr)
+		}
+	}
+}

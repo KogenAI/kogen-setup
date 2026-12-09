@@ -1,0 +1,103 @@
+// Package generate scaffolds applications before setup.Init.
+package generate
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/KogenAI/kogen-coordinator/git"
+	"github.com/KogenAI/kogen-loop/sys"
+)
+
+//go:embed templates/phoenix/Makefile
+var makefile string
+
+var appName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var hostname = regexp.MustCompile(`(?m)^([\t ]*)hostname: "localhost",[\t ]*$`)
+
+// Generate creates dir/app and commits it only after make check succeeds.
+// Refusals return exit 2; execution failures return 1; interruptions retain their code.
+func Generate(s *sys.Session, stack, app, dir string) (exit int, path string, err error) {
+	if stack != "elixir-phoenix-liveview" {
+		return 2, "", fmt.Errorf("unsupported stack: %s", stack)
+	}
+	if !appName.MatchString(app) {
+		return 2, "", fmt.Errorf("app name must match ^[a-z][a-z0-9_]*$")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(s.Cwd, dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return 2, "", err
+	}
+	if len(entries) != 0 {
+		return 2, "", fmt.Errorf("target directory is not empty: %s", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 1, "", err
+	}
+	root := filepath.Join(dir, app)
+	run := func(command, cwd string) error {
+		s.Progress(command)
+		r, err := s.RunContext(s.Context(), command, cwd, sys.Options{KillGroupOnExit: true})
+		fmt.Fprint(s.Stderr, r.Output)
+		if err != nil {
+			return fmt.Errorf("%s: %w", command, err)
+		}
+		if r.Status != 0 {
+			return fmt.Errorf("%s exited %d", command, r.Status)
+		}
+		return nil
+	}
+	defer func() {
+		var interrupted *sys.Interrupted
+		if errors.As(err, &interrupted) {
+			exit = interrupted.ExitCode()
+		}
+	}()
+	if err = run("mix phx.new "+app+" --database postgres --install", dir); err != nil {
+		return 1, "", err
+	}
+	for _, command := range []string{"printf 'y\\n' | mix phx.gen.auth Accounts User users", "mix deps.get"} {
+		if err = run(command, root); err != nil {
+			return 1, "", err
+		}
+	}
+	if err = os.WriteFile(filepath.Join(root, "Makefile"), []byte(makefile), 0o644); err != nil {
+		return 1, "", err
+	}
+	for _, env := range []string{"dev", "test"} {
+		name := filepath.Join(root, "config", env+".exs")
+		var data []byte
+		data, err = os.ReadFile(name)
+		if err != nil {
+			return 1, "", err
+		}
+		text := string(data)
+		if !hostname.MatchString(text) {
+			return 1, "", fmt.Errorf("%s: missing hostname: \"localhost\" line", name)
+		}
+		text = hostname.ReplaceAllStringFunc(text, func(line string) string {
+			indent := line[:strings.Index(line, "hostname:")]
+			return indent + "hostname: System.get_env(\"PGHOST\", \"localhost\"),\n" + indent + "port: String.to_integer(System.get_env(\"PGPORT\", \"5432\")),"
+		})
+		if err = os.WriteFile(name, []byte(text), 0o644); err != nil {
+			return 1, "", err
+		}
+	}
+	for _, command := range []string{"make check", "git init", "git add -A", "git commit -m 'Initial Phoenix application'"} {
+		if strings.HasPrefix(command, "git ") {
+			command = git.UnsetPrefix() + command
+		}
+		if err = run(command, root); err != nil {
+			return 1, "", err
+		}
+	}
+	return 0, root, nil
+}
