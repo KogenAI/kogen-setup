@@ -45,9 +45,20 @@ Git author identity configured, run:
 
 The stack is currently only `elixir-phoenix-liveview`; the app name must match
 `^[a-z][a-z0-9_]*$`. The target is created if missing and refused if non-empty.
-Generation runs `mix phx.new my_app --database postgres --install` in the target,
-then answers the `mix phx.gen.auth Accounts User users` confirmation on stdin
-and runs `mix deps.get` in the generated app. No interactive prompt is needed.
+Generation fetches `https://stack.menu/generators/<stack>.json` and runs the
+commands from the first entry of `starting_points` in order, replacing every
+`{{app}}` with the app name. Commands start in the target directory; a command
+beginning with `cd ` changes the directory for subsequent commands without
+running a process. Other commands run through the shell, with output on stderr.
+Use `generate --menu <prefix> <stack> <app> <dir>` to select another menu prefix;
+the URL is the prefix followed by the stack and `.json`.
+
+The full list is fetched and validated before the target is created or any
+command runs. A failed fetch, missing or empty `commands`, or a placeholder other
+than `{{app}}` stops generation with exit 1 and a JSON error naming the reason.
+Unsupported stacks, invalid app names and non-empty targets are refused before
+the fetch.
+
 The embedded template adds a `Makefile` whose `check` target runs formatting,
 test-environment compilation with warnings as errors, Credo in strict mode only
 when `mix.exs` lists `:credo`, and tests, in that order. Development and test

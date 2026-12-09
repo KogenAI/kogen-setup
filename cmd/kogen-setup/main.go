@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,7 +87,12 @@ func runGenerate(args []string) int {
 		Error *string `json:"error"`
 	}{}
 	var err error
-	if len(args) != 3 {
+	flags := flag.NewFlagSet("generate", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	menu := flags.String("menu", "https://stack.menu/generators/", "generator menu prefix")
+	parseErr := flags.Parse(args)
+	args = flags.Args()
+	if parseErr != nil || len(args) != 3 {
 		r.Exit = 2
 		err = fmt.Errorf("usage: kogen-setup generate <stack> <app> <dir>")
 	} else {
@@ -99,7 +105,7 @@ func runGenerate(args []string) int {
 			stop := s.WatchSignals()
 			defer stop()
 			var path string
-			r.Exit, path, err = generate.Generate(s, args[0], args[1], args[2])
+			r.Exit, path, err = generate.Generate(s, args[0], args[1], args[2], *menu)
 			if path != "" {
 				r.Path = &path
 			}

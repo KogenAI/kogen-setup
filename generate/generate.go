@@ -3,8 +3,10 @@ package generate
 
 import (
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,12 +19,14 @@ import (
 //go:embed templates/phoenix/Makefile
 var makefile string
 
+var placeholder = regexp.MustCompile(`{{.*?}}`)
+
 var appName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 var hostname = regexp.MustCompile(`(?m)^([\t ]*)hostname: "localhost",[\t ]*$`)
 
 // Generate creates dir/app and commits it only after make check succeeds.
 // Refusals return exit 2; execution failures return 1; interruptions retain their code.
-func Generate(s *sys.Session, stack, app, dir string) (exit int, path string, err error) {
+func Generate(s *sys.Session, stack, app, dir, menu string) (exit int, path string, err error) {
 	if stack != "elixir-phoenix-liveview" {
 		return 2, "", fmt.Errorf("unsupported stack: %s", stack)
 	}
@@ -38,6 +42,37 @@ func Generate(s *sys.Session, stack, app, dir string) (exit int, path string, er
 	}
 	if len(entries) != 0 {
 		return 2, "", fmt.Errorf("target directory is not empty: %s", dir)
+	}
+	address := menu + stack + ".json"
+	req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, address, nil)
+	if err != nil {
+		return 1, "", fmt.Errorf("fetch %s: %w", address, err)
+	}
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 1, "", fmt.Errorf("fetch %s: %w", address, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 1, "", fmt.Errorf("fetch %s: %s", address, response.Status)
+	}
+	var menuFile struct {
+		StartingPoints []struct {
+			Commands []string `json:"commands"`
+		} `json:"starting_points"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&menuFile); err != nil {
+		return 1, "", fmt.Errorf("decode %s: %w", address, err)
+	}
+	if len(menuFile.StartingPoints) == 0 || len(menuFile.StartingPoints[0].Commands) == 0 {
+		return 1, "", fmt.Errorf("%s: missing commands", address)
+	}
+	commands := menuFile.StartingPoints[0].Commands
+	for i, command := range commands {
+		commands[i] = strings.ReplaceAll(command, "{{app}}", app)
+		if bad := placeholder.FindString(commands[i]); bad != "" {
+			return 1, "", fmt.Errorf("unsupported placeholder: %s", bad)
+		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return 1, "", err
@@ -61,11 +96,18 @@ func Generate(s *sys.Session, stack, app, dir string) (exit int, path string, er
 			exit = interrupted.ExitCode()
 		}
 	}()
-	if err = run("mix phx.new "+app+" --database postgres --install", dir); err != nil {
-		return 1, "", err
-	}
-	for _, command := range []string{"printf 'y\\n' | mix phx.gen.auth Accounts User users", "mix deps.get"} {
-		if err = run(command, root); err != nil {
+	cwd := dir
+	for _, command := range commands {
+		if strings.HasPrefix(command, "cd ") {
+			next := strings.TrimPrefix(command, "cd ")
+			if filepath.IsAbs(next) {
+				cwd = next
+			} else {
+				cwd = filepath.Join(cwd, next)
+			}
+			continue
+		}
+		if err = run(command, cwd); err != nil {
 			return 1, "", err
 		}
 	}

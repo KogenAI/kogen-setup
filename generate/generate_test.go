@@ -1,7 +1,10 @@
 package generate
 
 import (
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +21,11 @@ func TestGenerate(t *testing.T) {
 			if credo {
 				s.Env = append(s.Env, "CREDO=1")
 			}
-			exit, path, err := Generate(s, "elixir-phoenix-liveview", "my_app", "target")
+			exit, path, err := Generate(s, "elixir-phoenix-liveview", "my_app", "target", phoenixMenu(t))
 			if err != nil || exit != 0 {
 				t.Fatalf("Generate: %d %v", exit, err)
 			}
-			want := "phx.new my_app --database postgres --install\nphx.gen.auth Accounts User users\nanswer=y\ndeps.get\nformat --check-formatted\ncompile --warnings-as-errors\n"
+			want := "archive.install hex phx_new --force\nphx.new my_app --database postgres --install\nphx.gen.auth Accounts User users\nanswer=y\ndeps.get\nformat --check-formatted\ncompile --warnings-as-errors\n"
 			if credo {
 				want += "credo --strict\n"
 			}
@@ -71,7 +74,10 @@ func TestRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			exit, path, err := Generate(s, tc.stack, tc.app, target)
+			exit, path, err := Generate(s, tc.stack, tc.app, target, menu(t, func(w http.ResponseWriter, r *http.Request) {
+				t.Error("refusal fetched menu")
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
 			if exit != 2 || path != "" || err == nil {
 				t.Fatalf("result: %d %q %v", exit, path, err)
 			}
@@ -90,7 +96,7 @@ func TestRefusals(t *testing.T) {
 func TestMissingConfigLineFailsBeforeChecks(t *testing.T) {
 	s, log := fixture(t)
 	s.Env = append(s.Env, "NO_HOST=1")
-	exit, _, err := Generate(s, "elixir-phoenix-liveview", "app", "target")
+	exit, _, err := Generate(s, "elixir-phoenix-liveview", "app", "target", phoenixMenu(t))
 	if exit != 1 || err == nil || !strings.Contains(err.Error(), "hostname") {
 		t.Fatalf("result: %d %v", exit, err)
 	}
@@ -149,7 +155,7 @@ func TestGenerateIgnoresInheritedGitRepository(t *testing.T) {
 		t.Fatalf("git init: %s %v", out, err)
 	}
 	s.Env = append(s.Env, "GIT_DIR="+filepath.Join(other, ".git"), "GIT_WORK_TREE="+other)
-	exit, path, err := Generate(s, "elixir-phoenix-liveview", "app", "target")
+	exit, path, err := Generate(s, "elixir-phoenix-liveview", "app", "target", phoenixMenu(t))
 	if exit != 0 || err != nil {
 		t.Fatalf("Generate: %d %v", exit, err)
 	}
@@ -160,5 +166,95 @@ func TestGenerateIgnoresInheritedGitRepository(t *testing.T) {
 	cmd = exec.Command("git", "-C", other, "rev-parse", "--verify", "HEAD")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("unexpected commit in other repository: %s", out)
+	}
+}
+
+func menu(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server.URL + "/generators/"
+}
+
+func commandMenu(t *testing.T, commands []string) string {
+	t.Helper()
+	return menu(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/generators/elixir-phoenix-liveview.json" {
+			t.Errorf("request: %s %s", r.Method, r.URL.Path)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"starting_points": []any{
+			map[string]any{"commands": commands},
+			map[string]any{"commands": []string{"exit 99"}},
+		}})
+	})
+}
+
+func phoenixMenu(t *testing.T) string {
+	t.Helper()
+	return commandMenu(t, []string{
+		"mix archive.install hex phx_new --force",
+		"mix phx.new {{app}} --database postgres --install",
+		"cd {{app}}",
+		"yes y | mix phx.gen.auth Accounts User users",
+		"mix deps.get",
+	})
+}
+
+func TestMenuCommandsAndDirectories(t *testing.T) {
+	s, log := fixture(t)
+	prefix := commandMenu(t, []string{
+		`echo '{{app}} {{app}}' >> "$LOG"`,
+		`pwd -P >> "$LOG"`,
+		"mix phx.new {{app}}",
+		"cd {{app}}",
+		`pwd -P >> "$LOG"`,
+		"cd ..",
+		`pwd -P >> "$LOG"`,
+		"cd " + s.Cwd,
+		`pwd -P >> "$LOG"`,
+	})
+	exit, path, err := Generate(s, "elixir-phoenix-liveview", "my_app", "target", prefix)
+	if exit != 0 || err != nil {
+		t.Fatalf("Generate: %d %v", exit, err)
+	}
+	target := filepath.Join(s.Cwd, "target")
+	want := "my_app my_app\n" + target + "\nphx.new my_app\n" + path + "\n" + target + "\n" + s.Cwd + "\nformat --check-formatted\ncompile --warnings-as-errors\ntest\n"
+	data, err := os.ReadFile(log)
+	if err != nil || string(data) != want {
+		t.Fatalf("commands: %q, %v; want %q", data, err, want)
+	}
+}
+
+func TestBadMenuStopsBeforeAnything(t *testing.T) {
+	for _, name := range []string{"404", "commands", "{{name}}"} {
+		t.Run(name, func(t *testing.T) {
+			s, log := fixture(t)
+			var prefix string
+			if name == "{{name}}" {
+				prefix = commandMenu(t, []string{`echo ran >> "$LOG"`, "echo {{name}}"})
+			} else {
+				prefix = menu(t, func(w http.ResponseWriter, r *http.Request) {
+					if name == "404" {
+						w.WriteHeader(http.StatusNotFound)
+					} else {
+						io.WriteString(w, `{"starting_points":[{}]}`)
+					}
+				})
+			}
+			exit, path, err := Generate(s, "elixir-phoenix-liveview", "app", "target", prefix)
+			reason := name
+			if name == "404" {
+				reason = prefix + "elixir-phoenix-liveview.json"
+			}
+			if exit != 1 || path != "" || err == nil || !strings.Contains(err.Error(), reason) {
+				t.Fatalf("result: %d %q %v; want reason %s", exit, path, err, reason)
+			}
+			if _, err := os.Stat(log); !os.IsNotExist(err) {
+				t.Fatalf("command ran: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(s.Cwd, "target")); !os.IsNotExist(err) {
+				t.Fatalf("target created: %v", err)
+			}
+		})
 	}
 }
