@@ -2578,6 +2578,9 @@ func TestInitValidatePackageRunnerServers(t *testing.T) {
 		"npm run start", "pnpm start", "pnpm run dev", "pnpm run serve", "pnpm run start",
 		"yarn run dev", "yarn run start", "yarn serve", "pnpm serve",
 		"echo ok && pnpm run dev",
+		"npm run watch", "npm run test:watch",
+		"yarn watch", "yarn test:watch", "yarn run watch",
+		"pnpm watch", "pnpm test:watch", "pnpm run watch", "pnpm run test:watch",
 		"bun dev", "bun start", "bun run dev", "bun run start", "bun run serve",
 		"deno task dev", "deno task start", "deno task serve",
 	} {
@@ -2596,7 +2599,7 @@ func TestInitValidatePackageRunnerServers(t *testing.T) {
 			}
 		})
 	}
-	for _, command := range []string{"pnpm run build", "yarn run test", "npm run lint", "echo pnpm run dev", "cat | yarn serve", "bun run build", "deno task test", "echo bun run dev", "cat | bun dev"} {
+	for _, command := range []string{"pnpm run build", "yarn test", "yarn run test", "npm run lint", "echo npm run watch", "cat | yarn watch", "echo pnpm run dev", "cat | yarn serve", "bun run build", "deno task test", "echo bun run dev", "cat | bun dev"} {
 		t.Run("accepts "+command, func(t *testing.T) {
 			_, problems := Validate(map[string]any{"checks": initCheckList("a", command)}, InitContext{})
 			for _, p := range problems {
