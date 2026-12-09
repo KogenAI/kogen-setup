@@ -1145,7 +1145,7 @@ func initLongRunning(command string) bool {
 			if len(words) >= 2 && words[0] == "npx" && words[1] == "vitest" {
 				words = words[1:]
 			}
-			for _, prefix := range [][]string{{"kubectl", "port-forward"}, {"watch"}, {"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}, {"python3", "-m", "http.server"}, {"python", "manage.py", "runserver"}, {"python3", "manage.py", "runserver"}, {"php", "artisan", "serve"}, {"php", "-S"}, {"next", "dev"}, {"ng", "serve"}, {"webpack", "serve"}, {"vite", "dev"}, {"vite", "serve"}, {"vite", "preview"}, {"nuxt", "dev"}, {"astro", "dev"}, {"gatsby", "develop"}, {"hugo", "server"}, {"hugo", "serve"}, {"jekyll", "serve"}, {"ember", "serve"}, {"remix", "dev"}} {
+			for _, prefix := range [][]string{{"uvicorn"}, {"gunicorn"}, {"hypercorn"}, {"daphne"}, {"fastapi", "dev"}, {"fastapi", "run"}, {"python", "-m", "uvicorn"}, {"python3", "-m", "uvicorn"}, {"python", "-m", "flask", "run"}, {"python3", "-m", "flask", "run"}, {"kubectl", "port-forward"}, {"watch"}, {"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}, {"python3", "-m", "http.server"}, {"python", "manage.py", "runserver"}, {"python3", "manage.py", "runserver"}, {"php", "artisan", "serve"}, {"php", "-S"}, {"next", "dev"}, {"ng", "serve"}, {"webpack", "serve"}, {"vite", "dev"}, {"vite", "serve"}, {"vite", "preview"}, {"nuxt", "dev"}, {"astro", "dev"}, {"gatsby", "develop"}, {"hugo", "server"}, {"hugo", "serve"}, {"jekyll", "serve"}, {"ember", "serve"}, {"remix", "dev"}} {
 				if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) {
 					return true
 				}
