@@ -1145,8 +1145,14 @@ func initLongRunning(command string) bool {
 			if len(words) >= 2 && words[0] == "npx" && words[1] == "vitest" {
 				words = words[1:]
 			}
-			for _, prefix := range [][]string{{"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}, {"python3", "-m", "http.server"}, {"python", "manage.py", "runserver"}, {"python3", "manage.py", "runserver"}, {"php", "artisan", "serve"}, {"php", "-S"}, {"next", "dev"}, {"ng", "serve"}, {"webpack", "serve"}, {"vite", "dev"}, {"vite", "serve"}, {"vite", "preview"}, {"nuxt", "dev"}, {"astro", "dev"}, {"gatsby", "develop"}, {"hugo", "server"}, {"hugo", "serve"}, {"jekyll", "serve"}, {"ember", "serve"}, {"remix", "dev"}} {
+			for _, prefix := range [][]string{{"kubectl", "port-forward"}, {"watch"}, {"nodemon"}, {"ptw"}, {"watchexec"}, {"cargo", "watch"}, {"vitest", "watch"}, {"python3", "-m", "http.server"}, {"python", "manage.py", "runserver"}, {"python3", "manage.py", "runserver"}, {"php", "artisan", "serve"}, {"php", "-S"}, {"next", "dev"}, {"ng", "serve"}, {"webpack", "serve"}, {"vite", "dev"}, {"vite", "serve"}, {"vite", "preview"}, {"nuxt", "dev"}, {"astro", "dev"}, {"gatsby", "develop"}, {"hugo", "server"}, {"hugo", "serve"}, {"jekyll", "serve"}, {"ember", "serve"}, {"remix", "dev"}} {
 				if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) {
+					return true
+				}
+			}
+			for _, prefix := range [][]string{{"kubectl", "logs"}, {"docker", "logs"}, {"journalctl"}} {
+				if len(words) >= len(prefix) && slices.Equal(words[:len(prefix)], prefix) &&
+					(slices.Contains(words[len(prefix):], "-f") || slices.Contains(words[len(prefix):], "--follow")) {
 					return true
 				}
 			}
