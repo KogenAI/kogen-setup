@@ -90,6 +90,8 @@ Sign in with a supported route using `kogen provider login`, then run `kogen ini
 
 ## Testing
 
+Run `make check` before finishing a change.
+
 ```sh
 go build ./... && go vet ./... && go test -race -count=1 ./...
 ```
