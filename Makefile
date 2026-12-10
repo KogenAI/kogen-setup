@@ -1,7 +1,8 @@
 .PHONY: check
 
 check:
-	test -z "$$(gofmt -l .)"
-	go build ./...
-	go vet ./...
-	GOFLAGS=-trimpath go test ./...
+	@sh scripts/check.sh \
+		'test -z "$$(gofmt -l .)"' \
+		'go build ./...' \
+		'go vet ./...' \
+		'GOFLAGS=-trimpath go test ./...'
