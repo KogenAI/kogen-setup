@@ -1394,7 +1394,7 @@ func TestInitAlreadyInitializedReportsOneTimeSetup(t *testing.T) {
 	}
 }
 
-func TestInitCommitsTheConfigurationAFailedInitLeftBehind(t *testing.T) {
+func TestInitRefusesHandWrittenConfigurationWithoutRecovery(t *testing.T) {
 	parallel(t)
 	f := initNewFx(t, false)
 	f.write("README.md", "x\n")
@@ -1403,17 +1403,20 @@ func TestInitCommitsTheConfigurationAFailedInitLeftBehind(t *testing.T) {
 	f.write("features/steps/README.md", "x\n")
 	f.write("other.txt", "stays out\n")
 	f.write(".gitignore", "build")
-	out, _ := f.mustRun()
-	initWantLines(t, out, "Initialized Kogen in "+f.repo, "Commit: {sha8} Add Kogen configuration",
-		"Note: check test (true) cannot fail: runs nothing")
-	if got := f.commitFiles(); !reflect.DeepEqual(got, []string{".gitignore", ".kogen/models.yaml", ".kogen/project.yaml", "features/steps/README.md"}) {
-		t.Fatalf("commit files %v", got)
+	head := f.head()
+	status := f.dirtyPaths()
+	files := map[string]string{}
+	for _, p := range []string{project.ConfigPath, "features/steps/README.md", ".gitignore", "other.txt"} {
+		files[p] = f.read(p)
 	}
-	if got := f.read(".gitignore"); got != "build\n.kogen/local/\n" {
-		t.Fatalf(".gitignore %q", got)
+	f.wantError("environment", "init_recovery_mismatch", 5)
+	for p, want := range files {
+		if f.read(p) != want {
+			t.Fatalf("refusal changed %s", p)
+		}
 	}
-	if st := f.dirtyPaths(); st != "?? other.txt\n" || len(f.requests()) != 0 {
-		t.Fatalf("status %q", st)
+	if f.head() != head || f.dirtyPaths() != status || len(f.requests()) != 0 {
+		t.Fatal("refusal changed repository state")
 	}
 }
 
@@ -1468,13 +1471,14 @@ func TestInitAlreadyInitializedReportsUndetectedChecks(t *testing.T) {
 	}
 }
 
-func TestInitLeftoverCommitReportsConfigurationNotes(t *testing.T) {
+func TestInitAlreadyInitializedReportsConfigurationNotes(t *testing.T) {
 	parallel(t)
 	f := initNewFx(t, false)
 	f.write("go.mod", "module example.com/fixture\n\ngo 1.22\n")
 	f.write("README.md", "x\n")
 	f.commitAll("a")
 	f.write(".kogen/project.yaml", "version: 1\ncommands:\n  setup:\n    - mix local.hex --force\n  checks:\n    - name: vet\n      run: go vet ./...\n    - name: smoke\n      run: 'true'\n    - name: lint\n      run: npm test || true\n")
+	f.commitAll("configured")
 	notes := []string{
 		"Note: setup command (mix local.hex --force) looks like a one-time machine bootstrap",
 		"Note: check smoke (true) cannot fail: runs nothing",
@@ -1484,7 +1488,7 @@ func TestInitLeftoverCommitReportsConfigurationNotes(t *testing.T) {
 		"Note: detected check go-build (go build -o /dev/null ./...) is not in the configured checks",
 	}
 	out, _ := f.mustRun()
-	initWantLines(t, out, append(append([]string{"Initialized Kogen in " + f.repo, "Commit: {sha8} Add Kogen configuration"}, notes...), initNextAcceptance)...)
+	initWantLines(t, out, append(append([]string{"Kogen is already initialized in " + f.repo}, notes...), initNextAcceptance)...)
 	if f.dirtyPaths() != "" || len(f.requests()) != 0 {
 		t.Fatalf("status %q", f.dirtyPaths())
 	}
@@ -1567,12 +1571,26 @@ func TestInitCommitFailureLeavesTheFilesUncommitted(t *testing.T) {
 		t.Fatalf("status %q", st)
 	}
 	// The next init commits what was left (SET-3).
-	team := f.read(project.ModelsPath)
+	files := map[string]string{}
+	for _, p := range []string{project.ConfigPath, project.ModelsPath, ".gitignore", initStepsReadmePath} {
+		files[p] = f.read(p)
+	}
+	f.write("other.txt", "unrelated staged work\n")
+	f.git("add", "other.txt")
+	staged := f.git("diff", "--cached", "--binary")
 	os.Remove(filepath.Join(hooks, "pre-commit"))
 	initWantAfter, _ := f.mustRun()
 	initWantLines(t, initWantAfter, "Initialized Kogen in "+f.repo, "Commit: {sha8} Add Kogen configuration", initNextChecks)
-	if f.read(project.ModelsPath) != team || !slices.Contains(f.commitFiles(), project.ModelsPath) {
-		t.Fatal("leftover lineup not committed unchanged")
+	if !reflect.DeepEqual(f.commitFiles(), []string{".gitignore", project.ModelsPath, project.ConfigPath, initStepsReadmePath}) {
+		t.Fatalf("retry committed %v", f.commitFiles())
+	}
+	for p, want := range files {
+		if f.read(p) != want || f.git("show", "HEAD:"+p) != want {
+			t.Fatalf("retry changed %s", p)
+		}
+	}
+	if f.git("diff", "--cached", "--binary") != staged {
+		t.Fatal("retry consumed unrelated staged work")
 	}
 }
 
@@ -1624,7 +1642,14 @@ func TestInitCommitSubjectsFollowTheRepositoryState(t *testing.T) {
 	// SET-3 quirk kept from the Elixir Kogen: a leftover configuration committed in a
 	// repository without commits uses the first commit's subject but reports the usual line.
 	f := initNewFx(t, false)
-	f.write(".kogen/project.yaml", project.Template())
+	hooks := strings.TrimSpace(f.git("config", "core.hooksPath"))
+	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.wantError("environment", "commit_failed", 3)
+	if err := os.Remove(filepath.Join(hooks, "pre-commit")); err != nil {
+		t.Fatal(err)
+	}
 	out, _ := f.mustRun()
 	initWantLines(t, out, "Initialized Kogen in "+f.repo, "Commit: {sha8} Add Kogen configuration", initNextAcceptance, initNextChecks)
 	if f.subject() != "Initial commit" {

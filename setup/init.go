@@ -126,20 +126,6 @@ func initRun(ctx context.Context, s *sys.Session, in InitInput) error {
 		return err
 	}
 	head := repo.Head()
-	modelsExist := false
-	if _, err := os.Stat(filepath.Join(root, project.ModelsPath)); err == nil {
-		modelsExist = true
-		if _, err := project.LoadModels(root); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(root, project.ConfigPath)); err == nil {
-		if _, err := project.LoadConfig(root); err != nil {
-			return err
-		}
-	}
 	if head != "" {
 		if _, ok := repo.Show(head, project.ConfigPath); ok {
 			cfg, err := project.LoadConfig(root)
@@ -152,6 +138,34 @@ func initRun(ctx context.Context, s *sys.Session, in InitInput) error {
 			}
 			initNextLines(s, cfg)
 			return nil
+		}
+	}
+	// Check a pending recovery before parsing or recreating any of its output.
+	// In particular, a deleted config must not turn a retry into a fresh Init.
+	if _, err := os.Lstat(filepath.Join(root, initRecoveryPath)); err == nil {
+		paths := []string{project.ConfigPath, project.ModelsPath, ".gitignore", initStepsReadmePath}
+		dirty, err := repo.ChangedPaths(paths...)
+		if err != nil {
+			return err
+		}
+		if err := initRequireRecovery(root, dirty); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	modelsExist := false
+	if _, err := os.Stat(filepath.Join(root, project.ModelsPath)); err == nil {
+		modelsExist = true
+		if _, err := project.LoadModels(root); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(root, project.ConfigPath)); err == nil {
+		if _, err := project.LoadConfig(root); err != nil {
+			return err
 		}
 	}
 	writes := []string{project.ConfigPath, ".gitignore"}
@@ -180,6 +194,9 @@ func initRun(ctx context.Context, s *sys.Session, in InitInput) error {
 	configDirty := slices.Contains(dirty, project.ConfigPath)
 	if configDirty {
 		if st, err := os.Stat(filepath.Join(root, project.ConfigPath)); err == nil && st.Mode().IsRegular() {
+			if err := initRequireRecovery(root, dirty); err != nil {
+				return err
+			}
 			return initCommitLeftover(s, repo, root, head, dirty, in.Tools)
 		}
 	}
@@ -225,22 +242,10 @@ func initCommitLeftover(s *sys.Session, repo *git.Repo, root, head string, dirty
 	if _, err := project.LoadConfig(root); err != nil {
 		return err
 	}
-	gitignore := filepath.Join(root, ".gitignore")
-	if err := os.WriteFile(gitignore, []byte(initWithLine(initRead(gitignore), initIgnore)), 0o644); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(root, project.ModelsPath)); os.IsNotExist(err) {
-		if err := os.WriteFile(filepath.Join(root, project.ModelsPath), []byte(project.ModelsTemplate()), 0o644); err != nil {
-			return err
-		}
-	}
 	if _, err := project.LoadModels(root); err != nil {
 		return err
 	}
-	paths := []string{project.ConfigPath, project.ModelsPath, ".gitignore"}
-	if slices.Contains(dirty, initStepsReadmePath) {
-		paths = append(paths, initStepsReadmePath)
-	}
+	paths := dirty
 	sha, err := initCommit(s, repo, paths, head)
 	if err != nil {
 		return err
@@ -2898,6 +2903,9 @@ func initRead(file string) string {
 
 // initCommit is a plain git commit of exactly these paths; head is "" before the first commit.
 func initCommit(s *sys.Session, repo *git.Repo, paths []string, head string) (string, error) {
+	if err := initRecordRecovery(repo, paths); err != nil {
+		return "", err
+	}
 	subject := "Initial commit"
 	if head != "" {
 		subject = "Add Kogen configuration"
