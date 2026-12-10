@@ -28,12 +28,46 @@ func specFixture(f *initFx, pkg, makefile string) {
 	f.commitAll("spec")
 }
 
+func TestInitRunsDriver(t *testing.T) {
+	parallel(t)
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"tests/replay/run.sh", true},
+		{"./tests/replay/run.sh", true},
+		{"sh tests/replay/run.sh", true},
+		{"sh 'tests/replay/run.sh'", true},
+		{"\t@sh tests/replay/run.sh", true},
+		{"node spec/replay.js", true},
+		{"echo tests/replay/run.sh", false},
+		{"printf '%s\\n' tests/replay/run.sh", false},
+		{"# sh tests/replay/run.sh", false},
+		{"echo starting # sh tests/replay/run.sh", false},
+		{"echo 'starting; sh tests/replay/run.sh'", false},
+		{"printf '%s\\n' \"starting && sh tests/replay/run.sh\"", false},
+		{"echo starting tests/replay/run.sh && sh tests/replay/run.sh", true},
+		{"printf '%s\\n' tests/replay/run.sh; tests/replay/run.sh", true},
+		{"echo tests/replay/run.sh\n\tsh tests/replay/run.sh", true},
+		{"false || sh tests/replay/run.sh", true},
+		{"echo tests/replay/run.sh | sh tests/replay/run.sh", true},
+		{"# tests/replay/run.sh\nsh tests/replay/run.sh", true},
+		{"sh tests/replay/run.sh.other", false},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			if got := initRunsDriver(tc.command, []string{"tests/replay/run.sh", "spec/replay.js"}); got != tc.want {
+				t.Fatalf("initRunsDriver(%q) = %v, want %v", tc.command, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestInitSpecDiscoveryFindsAssetsAndDeclaredReplayCommands(t *testing.T) {
 	parallel(t)
 	f := initNewFx(t, true, initNothing())
 	specFixture(f,
-		`{"scripts":{"test":"node test.js","paths:check":"node spec/replay.js"}}`,
-		"test:\n\tnode test.js\n\nverify-paths:\n\tnode spec/replay.js\n")
+		`{"scripts":{"test":"node test.js","paths:check":"node spec/replay.js","printed":"echo spec/replay.js","commented":"# node spec/replay.js"}}`,
+		"test:\n\tnode test.js\n\nverify-paths:\n\techo spec/replay.js\n\tnode spec/replay.js\n\nprinted:\n\tprintf '%s\\n' spec/replay.js\n\ncommented:\n\t# node spec/replay.js\n")
 	repo, err := git.Open(f.repo, f.env)
 	if err != nil {
 		t.Fatal(err)

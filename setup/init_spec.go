@@ -115,14 +115,88 @@ func initDiscoverSpec(repo *git.Repo, head string, tracked []string, manifests m
 	return sp
 }
 
-// initRunsDriver says whether a declared command's text runs one of the replay drivers.
+// initRunsDriver recognizes a driver in command position, or as an interpreter's script
+// operand. It only reads shell text: quoted separators and comments cannot start commands.
 func initRunsDriver(text string, drivers []string) bool {
-	for _, d := range drivers {
-		if strings.Contains(text, d) {
-			return true
+	var words []string
+	var word strings.Builder
+	started := false
+	var quote byte
+	flush := func() {
+		if started {
+			words = append(words, word.String())
+			word.Reset()
+			started = false
 		}
 	}
-	return false
+	runs := func() bool {
+		if len(words) == 0 {
+			return false
+		}
+		// Make's recipe control prefixes are not part of the executable name.
+		command := strings.TrimLeft(words[0], "@-+")
+		if slices.Contains(drivers, strings.TrimPrefix(command, "./")) {
+			return true
+		}
+		switch path.Base(command) {
+		case "sh", "bash", "dash", "zsh", "ksh", "node", "nodejs", "python", "python3", "elixir", "tsx", "ts-node", "bun", "deno":
+			return len(words) > 1 && slices.Contains(drivers, strings.TrimPrefix(words[1], "./"))
+		}
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == '\\' && quote != '\'' && i+1 < len(text) {
+			next := text[i+1]
+			if quote == 0 || strings.ContainsRune("$`\\\"\n", rune(next)) {
+				i++
+				if next != '\n' {
+					word.WriteByte(next)
+					started = true
+				}
+				continue
+			}
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else {
+				word.WriteByte(c)
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+			started = true
+		case '#':
+			if !started {
+				for i < len(text) && text[i] != '\n' {
+					i++
+				}
+				flush()
+				if runs() {
+					return true
+				}
+				words = nil
+			} else {
+				word.WriteByte(c)
+			}
+		case ' ', '\t', '\r':
+			flush()
+		case ';', '&', '|', '\n':
+			flush()
+			if runs() {
+				return true
+			}
+			words = nil
+		default:
+			word.WriteByte(c)
+			started = true
+		}
+	}
+	flush()
+	return runs()
 }
 
 // initMakeTarget is one Makefile target and its recipe.
