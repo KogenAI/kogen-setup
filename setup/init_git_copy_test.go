@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,5 +98,46 @@ func TestInitGitCopyHeadMatchesCommittedTree(t *testing.T) {
 	}
 	if got := f.git("status", "--porcelain"); !slices.Contains(strings.Split(got, "\n"), " M README.md") {
 		t.Fatalf("status:\n%s", got)
+	}
+}
+
+func TestInitRestoresExportIgnoredInputsAcrossBatches(t *testing.T) {
+	check := `test "$(cat ignored-input.txt)" = committed && test "$(ls bulk | wc -l)" = 800 && test -z "$(grep -L '^committed$' bulk/*.txt)"`
+	f := initNewFx(t, true, initSubmit(map[string]any{"checks": initCheckList("export-ignored", check)}), initNothing())
+	f.write(".gitattributes", "ignored-input.txt export-ignore\nbulk/** export-ignore\n")
+	f.write("ignored-input.txt", "committed\n")
+	for i := 0; i < 800; i++ {
+		f.write(fmt.Sprintf("bulk/restore-committed-verification-input-%04d.txt", i), "committed\n")
+	}
+	f.commitAll("export-ignored inputs")
+	f.write("ignored-input.txt", "edited\n")
+	for i := 0; i < 800; i++ {
+		f.write(fmt.Sprintf("bulk/restore-committed-verification-input-%04d.txt", i), "edited\n")
+	}
+	// Leave a staged edit as well, so restoring from the real index is not enough.
+	f.git("add", "ignored-input.txt")
+	indexBefore := f.git("ls-files", "--stage")
+	out, _ := f.mustRun()
+	if !strings.Contains(out, "Checks: export-ignored\n") {
+		t.Fatalf("stdout:\n%s", out)
+	}
+	if cfg := f.config(); len(cfg.Checks) != 1 || cfg.Checks[0].Name != "export-ignored" {
+		t.Fatalf("checks: %+v", cfg.Checks)
+	}
+	if f.read("ignored-input.txt") != "edited\n" {
+		t.Fatal("the real working tree changed")
+	}
+	for i := 0; i < 800; i++ {
+		path := fmt.Sprintf("bulk/restore-committed-verification-input-%04d.txt", i)
+		if f.read(path) != "edited\n" {
+			t.Fatalf("the real working tree changed: %s", path)
+		}
+	}
+	// Init adds its configuration to the index; the fixture entries must stay intact.
+	indexAfter := strings.Split(f.git("ls-files", "--stage"), "\n")
+	for _, entry := range strings.Split(strings.TrimSpace(indexBefore), "\n") {
+		if !slices.Contains(indexAfter, entry) {
+			t.Fatalf("index entry changed: %s", entry)
+		}
 	}
 }

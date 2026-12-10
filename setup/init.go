@@ -1799,11 +1799,30 @@ func initCommittedCopy(s *sys.Session, repo *git.Repo, root, clone string, track
 			restore = append(restore, p)
 		}
 	}
+	var indexEnv string
+	if len(restore) > 0 {
+		// Git needs a nonexistent index path: an empty file is not a valid index.
+		// Keep it outside both trees and never use the repository's own index.
+		scratch, err := os.MkdirTemp("", "init-index-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(scratch)
+		indexEnv = "GIT_INDEX_FILE=" + initShellQuote(filepath.Join(scratch, "index")) + " "
+		res, err := s.Run(git.UnsetPrefix()+indexEnv+"git read-tree HEAD", root, sys.Options{KillGroupOnExit: true})
+		if err != nil {
+			return err
+		}
+		if res.Status != 0 {
+			return fmt.Errorf("restoring the committed files for init failed: %s", res.Output)
+		}
+	}
 	// Count the actual git argv bytes, including each argument's NUL terminator.
 	const maxGitArgv = 32768
-	const archiveArgvBytes = len("git") + 1 + len("archive") + 1 + len("--format=tar") + 1 + len("HEAD") + 1 + len("--") + 1
+	prefix := "--prefix=" + clone + string(os.PathSeparator)
+	checkoutArgvBytes := len("git") + 1 + len("checkout-index") + 1 + len(prefix) + 1 + len("--") + 1
 	for start := 0; start < len(restore); {
-		size := archiveArgvBytes
+		size := checkoutArgvBytes
 		end := start
 		for end < len(restore) && size+len(restore[end])+1 <= maxGitArgv {
 			size += len(restore[end]) + 1
@@ -1816,7 +1835,7 @@ func initCommittedCopy(s *sys.Session, repo *git.Repo, root, clone string, track
 		for i, p := range restore[start:end] {
 			quoted[i] = initShellQuote(p)
 		}
-		res, err := s.Run(git.UnsetPrefix()+"git archive --format=tar HEAD -- "+strings.Join(quoted, " ")+" | tar -xf - -C "+initShellQuote(clone), root, sys.Options{KillGroupOnExit: true})
+		res, err := s.Run(git.UnsetPrefix()+indexEnv+"git checkout-index "+initShellQuote(prefix)+" -- "+strings.Join(quoted, " "), root, sys.Options{KillGroupOnExit: true})
 		if err != nil {
 			return err
 		}
