@@ -56,7 +56,7 @@ func initRequireRecovery(root string, dirty []string) error {
 	if os.IsNotExist(err) {
 		if _, statErr := os.Lstat(file); os.IsNotExist(statErr) {
 			for _, p := range dirty {
-				if p != project.ConfigPath && p != project.ModelsPath {
+				if p != project.ConfigPath && p != project.ModelsPath && p != ".gitignore" {
 					return refuse()
 				}
 			}
