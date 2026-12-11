@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/KogenAI/kogen-coordinator/git"
+	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/sys"
 )
 
@@ -50,7 +51,18 @@ func initRequireRecovery(root string, dirty []string) error {
 	refuse := func() error {
 		return sys.Fail("environment", "init_recovery_mismatch", "cannot retry Init: failed-Init recovery is missing or does not match the uncommitted setup paths and contents; leave these edits aside before running Init again", 5)
 	}
-	data, err := os.ReadFile(filepath.Join(root, initRecoveryPath))
+	file := filepath.Join(root, initRecoveryPath)
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		if _, statErr := os.Lstat(file); os.IsNotExist(statErr) {
+			for _, p := range dirty {
+				if p != project.ConfigPath && p != project.ModelsPath {
+					return refuse()
+				}
+			}
+			return initRefuseSymlinks(root, dirty)
+		}
+	}
 	if err != nil {
 		return refuse()
 	}
