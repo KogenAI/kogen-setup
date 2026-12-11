@@ -59,7 +59,7 @@ func TestRefusals(t *testing.T) {
 		name, stack, app string
 		nonempty         bool
 	}{
-		{"stack", "other", "app", false},
+		{"stack", "../other", "app", false},
 		{"name", "elixir-phoenix-liveview", "Bad; name", false},
 		{"nonempty", "elixir-phoenix-liveview", "app", true},
 	} {
@@ -183,8 +183,7 @@ func commandMenu(t *testing.T, commands []string) string {
 			t.Errorf("request: %s %s", r.Method, r.URL.Path)
 		}
 		json.NewEncoder(w).Encode(map[string]any{"starting_points": []any{
-			map[string]any{"commands": commands},
-			map[string]any{"commands": []string{"exit 99"}},
+			map[string]any{"commands": commands}, map[string]any{"commands": []string{"exit 99"}},
 		}})
 	})
 }
@@ -192,26 +191,16 @@ func commandMenu(t *testing.T, commands []string) string {
 func phoenixMenu(t *testing.T) string {
 	t.Helper()
 	return commandMenu(t, []string{
-		"mix archive.install hex phx_new --force",
-		"mix phx.new {{app}} --database postgres --install",
-		"cd {{app}}",
-		"yes y | mix phx.gen.auth Accounts User users",
-		"mix deps.get",
+		"mix archive.install hex phx_new --force", "mix phx.new {{app}} --database postgres --install", "cd {{app}}",
+		"yes y | mix phx.gen.auth Accounts User users", "mix deps.get",
 	})
 }
 
 func TestMenuCommandsAndDirectories(t *testing.T) {
 	s, log := fixture(t)
 	prefix := commandMenu(t, []string{
-		`echo '{{app}} {{app}}' >> "$LOG"`,
-		`pwd -P >> "$LOG"`,
-		"mix phx.new {{app}}",
-		"cd {{app}}",
-		`pwd -P >> "$LOG"`,
-		"cd ..",
-		`pwd -P >> "$LOG"`,
-		"cd " + s.Cwd,
-		`pwd -P >> "$LOG"`,
+		`echo '{{app}} {{app}}' >> "$LOG"`, `pwd -P >> "$LOG"`, "mix phx.new {{app}}", "cd {{app}}",
+		`pwd -P >> "$LOG"`, "cd ..", `pwd -P >> "$LOG"`, "cd " + s.Cwd, `pwd -P >> "$LOG"`,
 	})
 	exit, path, err := Generate(s, "elixir-phoenix-liveview", "my_app", "target", prefix)
 	if exit != 0 || err != nil {
@@ -254,6 +243,62 @@ func TestBadMenuStopsBeforeAnything(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(s.Cwd, "target")); !os.IsNotExist(err) {
 				t.Fatalf("target created: %v", err)
+			}
+		})
+	}
+}
+
+func TestNamedCommands(t *testing.T) {
+	names := []string{"create", "build", "test", "run"}
+	for _, missing := range append([]string{""}, names...) {
+		t.Run("missing="+missing, func(t *testing.T) {
+			s, log := fixture(t)
+			commands := map[string]string{
+				"create": `mkdir {{app}}; echo "create $PWD {{app}} {{app}}" >> "$LOG"`,
+				"build":  `echo "build $PWD" >> "$LOG"`,
+				"test":   `echo "test $PWD" >> "$LOG"`,
+				"run":    `echo "run $PWD" >> "$LOG"`,
+			}
+			if missing != "" {
+				delete(commands, missing)
+			}
+			prefix := menu(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/generators/go-service.json" {
+					t.Errorf("path: %s", r.URL.Path)
+				}
+				json.NewEncoder(w).Encode(map[string]any{"starting_points": []any{map[string]any{"commands": commands}}})
+			})
+			exit, path, err := Generate(s, "go-service", "my_app", "target", prefix)
+			target := filepath.Join(s.Cwd, "target")
+			if missing != "" {
+				if exit != 1 || path != "" || err == nil || !strings.Contains(err.Error(), missing) {
+					t.Fatalf("result: %d %q %v", exit, path, err)
+				}
+				for _, name := range names {
+					if name != missing && strings.Contains(err.Error(), name) {
+						t.Errorf("error names %s: %v", name, err)
+					}
+				}
+				if _, err := os.Stat(target); !os.IsNotExist(err) {
+					t.Fatalf("target created: %v", err)
+				}
+				if _, err := os.Stat(log); !os.IsNotExist(err) {
+					t.Fatalf("command ran: %v", err)
+				}
+				return
+			}
+			if exit != 0 || err != nil || path != filepath.Join(target, "my_app") {
+				t.Fatalf("result: %d %q %v", exit, path, err)
+			}
+			data, err := os.ReadFile(log)
+			want := "create " + target + " my_app my_app\nbuild " + path + "\ntest " + path + "\nrun " + path + "\n"
+			if err != nil || string(data) != want {
+				t.Fatalf("commands: %q %v; want %q", data, err, want)
+			}
+			for _, name := range []string{"Makefile", ".git"} {
+				if _, err := os.Stat(filepath.Join(path, name)); !os.IsNotExist(err) {
+					t.Errorf("unexpected %s: %v", name, err)
+				}
 			}
 		})
 	}

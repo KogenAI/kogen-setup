@@ -1,6 +1,6 @@
 # kogen-setup
 
-Kogen's setup: `kogen init` configures an existing project for Kogen. It detects the project's commands and its maintained spec assets in the committed tree: prose, Gherkin features with their bindings, Quint models and the native replay command the project declares under any name it chose (a package.json script or a Makefile target running a replay driver beside the model). It asks the shaping model once, keeps the commands that pass on a copy of the committed tree — the Quint typecheck of each model and the replay command like every other check — keeps an established bindings directory as the acceptance steps directory, adds the Cucumber bridge when the project has no acceptance runner, and commits `.kogen/project.yaml` and the team lineup in `.kogen/models.yaml` together. It prints what it found and what it could not qualify: a missing replay command and an unavailable Quint tool are reported separately, and failed checks are left out. An already initialized repository is reported on without a model request or a write. Init does not scaffold applications or a spec directory. The standalone `generate` subcommand can scaffold a new Phoenix application before Init.
+Kogen's setup: `kogen init` configures an existing project for Kogen. It detects the project's commands and its maintained spec assets in the committed tree: prose, Gherkin features with their bindings, Quint models and the native replay command the project declares under any name it chose (a package.json script or a Makefile target running a replay driver beside the model). It asks the shaping model once, keeps the commands that pass on a copy of the committed tree — the Quint typecheck of each model and the replay command like every other check — keeps an established bindings directory as the acceptance steps directory, adds the Cucumber bridge when the project has no acceptance runner, and commits `.kogen/project.yaml` and the team lineup in `.kogen/models.yaml` together. It prints what it found and what it could not qualify: a missing replay command and an unavailable Quint tool are reported separately, and failed checks are left out. An already initialized repository is reported on without a model request or a write. Init does not scaffold applications or a spec directory. The standalone `generate` subcommand can scaffold an application before Init.
 
 It is a component of [Kogen](https://github.com/KogenAI/kogen), which pins an exact version of it and assembles the `kogen` program.
 
@@ -33,40 +33,46 @@ YAML read after Init); and `error` is null on success or the error string on
 failure. The process returns Init's exit code. Init's human-readable output and
 any error go to stderr, an error with its indented detail lines. Existing valid configuration is reported on repeat runs.
 
-### Generate a Phoenix application
+### Generate an application
 
-With Elixir/Mix, the Phoenix generator, PostgreSQL, make and Git available, and
-Git author identity configured, run:
+For example, with Elixir/Mix, the Phoenix generator, PostgreSQL, make and Git
+available, and Git author identity configured, run:
 
 ```sh
 ./kogen-setup generate elixir-phoenix-liveview my_app /path/to/empty-target
 ./kogen-setup /path/to/empty-target/my_app
 ```
 
-The stack is currently only `elixir-phoenix-liveview`; the app name must match
+The stack name must match `^[a-z][a-z0-9-]*$`; the app name must match
 `^[a-z][a-z0-9_]*$`. The target is created if missing and refused if non-empty.
-Generation fetches `https://stack.menu/generators/<stack>.json` and runs the
-commands from the first entry of `starting_points` in order, replacing every
-`{{app}}` with the app name. Commands start in the target directory; a command
-beginning with `cd ` changes the directory for subsequent commands without
-running a process. Other commands run through the shell, with output on stderr.
-Use `generate --menu <prefix> <stack> <app> <dir>` to select another menu prefix;
-the URL is the prefix followed by the stack and `.json`.
+Generation fetches `https://stack.menu/generators/<stack>.json` and reads the
+`commands` of the first entry of `starting_points`, replacing every `{{app}}`
+with the app name. Use `generate --menu <prefix> <stack> <app> <dir>` to select
+another menu prefix; the URL is the prefix followed by the stack and `.json`.
+Commands run through the shell, with output on stderr.
 
-The full list is fetched and validated before the target is created or any
-command runs. A failed fetch, missing or empty `commands`, or a placeholder other
-than `{{app}}` stops generation with exit 1 and a JSON error naming the reason.
-Unsupported stacks, invalid app names and non-empty targets are refused before
-the fetch.
+A commands object must provide nonblank `create`, `build`, `test` and `run`
+strings. They run in that order: `create` in the target directory, and the rest
+in `<target>/<app>`. These generators add no template, configuration rewrite or
+Git repository. A list of commands instead follows the Phoenix flow: commands
+start in the target directory, and a command beginning with `cd ` changes the
+directory for subsequent commands without running a process.
 
-The embedded template adds a `Makefile` whose `check` target runs formatting,
-test-environment compilation with warnings as errors, Credo in strict mode only
-when `mix.exs` lists `:credo`, and tests, in that order. Development and test
-Repo configuration reads `PGHOST` and `PGPORT`, defaulting to `localhost` and
-`5432`; generation fails if either config lacks the expected localhost hostname
-line.
+Commands are fetched and validated before the target is created or any command
+runs. A failed fetch, missing or empty `commands`, a missing or blank named
+command, or a placeholder other than `{{app}}` stops generation with exit 1 and
+a JSON error naming the reason. Invalid stack names, invalid app names and
+non-empty targets are refused before the fetch. Published generator files without
+commands cannot be generated until they declare them.
 
-Only after `make check` succeeds does generation initialize Git and make the
+For the list form, the embedded template adds a `Makefile` whose `check` target
+runs formatting, test-environment compilation with warnings as errors, Credo in
+strict mode only when `mix.exs` lists `:credo`, and tests, in that order.
+Development and test Repo configuration reads `PGHOST` and `PGPORT`, defaulting
+to `localhost` and `5432`; generation fails if either config lacks the expected
+localhost hostname line.
+
+Only after `make check` succeeds does list-form generation initialize Git and make the
 first commit in `<target>/<app>`. Failures stop immediately and leave files in
 place. Stdout is exactly one JSON object with `exit`, `path` (the generated app
 path on success, otherwise null) and `error` (null on success). Progress and
@@ -84,7 +90,7 @@ Sign in with a supported route using `kogen provider login`, then run `kogen ini
 
 ## Packages
 
-- `generate`: Phoenix application generation, embedded templates and the initial check-gated Git commit.
+- `generate`: application generation, embedded Phoenix templates and the initial check-gated Git commit for list-form generators.
 - `setup`: `Init`, the `kogen init` workflow, with the validation and merging of the model's proposal, and the setup conversation's model-facing policy: the init prompt (`setup/prompts/init.md`) and the `submit_configuration` tool definition.
 - `contract`: the contract suite: what kogen uses, pinned in tests that run in `go test ./...`: the `Init` signature and `InitInput`, the exit codes, the files written, the one commit and the one model request. An intended interface change edits it together with paired consumer items. See [contract/](contract/).
 

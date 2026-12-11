@@ -20,14 +20,14 @@ import (
 var makefile string
 
 var placeholder = regexp.MustCompile(`{{.*?}}`)
-
+var stackName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 var appName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 var hostname = regexp.MustCompile(`(?m)^([\t ]*)hostname: "localhost",[\t ]*$`)
 
-// Generate creates dir/app and commits it only after make check succeeds.
+// Generate creates dir/app. List-form generators are committed after make check.
 // Refusals return exit 2; execution failures return 1; interruptions retain their code.
 func Generate(s *sys.Session, stack, app, dir, menu string) (exit int, path string, err error) {
-	if stack != "elixir-phoenix-liveview" {
+	if !stackName.MatchString(stack) {
 		return 2, "", fmt.Errorf("unsupported stack: %s", stack)
 	}
 	if !appName.MatchString(app) {
@@ -58,16 +58,41 @@ func Generate(s *sys.Session, stack, app, dir, menu string) (exit int, path stri
 	}
 	var menuFile struct {
 		StartingPoints []struct {
-			Commands []string `json:"commands"`
+			Commands json.RawMessage `json:"commands"`
 		} `json:"starting_points"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&menuFile); err != nil {
 		return 1, "", fmt.Errorf("decode %s: %w", address, err)
 	}
-	if len(menuFile.StartingPoints) == 0 || len(menuFile.StartingPoints[0].Commands) == 0 {
+	if len(menuFile.StartingPoints) == 0 {
 		return 1, "", fmt.Errorf("%s: missing commands", address)
 	}
-	commands := menuFile.StartingPoints[0].Commands
+	raw := menuFile.StartingPoints[0].Commands
+	var commands []string
+	named := len(raw) > 0 && raw[0] == '{'
+	if named {
+		var entries map[string]string
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return 1, "", fmt.Errorf("decode %s: %w", address, err)
+		}
+		if len(entries) == 0 {
+			return 1, "", fmt.Errorf("%s: missing commands", address)
+		}
+		for _, name := range []string{"create", "build", "test", "run"} {
+			command := entries[name]
+			if strings.TrimSpace(command) == "" {
+				return 1, "", fmt.Errorf("missing command: %s", name)
+			}
+			commands = append(commands, command)
+		}
+	} else if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &commands); err != nil {
+			return 1, "", fmt.Errorf("decode %s: %w", address, err)
+		}
+	}
+	if len(commands) == 0 {
+		return 1, "", fmt.Errorf("%s: missing commands", address)
+	}
 	for i, command := range commands {
 		commands[i] = strings.ReplaceAll(command, "{{app}}", app)
 		if bad := placeholder.FindString(commands[i]); bad != "" {
@@ -96,6 +121,18 @@ func Generate(s *sys.Session, stack, app, dir, menu string) (exit int, path stri
 			exit = interrupted.ExitCode()
 		}
 	}()
+	if named {
+		for i, command := range commands {
+			cwd := root
+			if i == 0 {
+				cwd = dir
+			}
+			if err = run(command, cwd); err != nil {
+				return 1, "", fmt.Errorf("%s: %w", []string{"create", "build", "test", "run"}[i], err)
+			}
+		}
+		return 0, root, nil
+	}
 	cwd := dir
 	for _, command := range commands {
 		if strings.HasPrefix(command, "cd ") {
